@@ -100,6 +100,10 @@ fun EditorScreen(
     var adjustmentsOpen by remember { mutableStateOf(false) }
     // Owned here (not ImageCanvas) so it persists across images within the session (SPEC 6).
     var adjustments by remember { mutableStateOf(com.example.annotator.render.ImageAdjustments()) }
+    // Surfaced up from ImageCanvas (which owns the actual computation) so the panel can show a
+    // "Computing…" label next to the CLAHE row instead of just leaving the user staring at the
+    // blocking canvas overlay with no indication anything is happening in the controls.
+    var claheComputing by remember { mutableStateOf(false) }
 
     LaunchedEffect(classManagementOpen) {
         if (classManagementOpen) classCounts = viewModel.classCounts()
@@ -242,6 +246,8 @@ fun EditorScreen(
                     onMultiSelect = { viewModel.setMultiSelection(it) },
                     pendingShape = pendingNewShape,
                     adjustments = adjustments,
+                    documentId = image?.documentId,
+                    onClaheComputingChange = { claheComputing = it },
                     transform = transform,
                     resetSignal = resetSignal,
                     onTransformChange = { transform = it },
@@ -273,6 +279,7 @@ fun EditorScreen(
                     AdjustmentsPanel(
                         adjustments = adjustments,
                         onAdjustmentsChange = { adjustments = it },
+                        claheComputing = claheComputing,
                         modifier = Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 72.dp),
                     )
                 }
@@ -496,13 +503,17 @@ private fun ZoomChip(
 }
 
 /**
- * Brightness/contrast/gamma (SPEC section 6): view only, never written to disk or exported.
- * [adjustments] is owned by the caller so it persists across images within the session.
+ * Brightness/contrast/gamma/sharpness/false-color/CLAHE (SPEC section 6): view only, never
+ * written to disk or exported. [adjustments] is owned by the caller so it persists across
+ * images within the session. [claheComputing] drives a small label on the CLAHE row while a
+ * result is being computed -- the canvas itself shows a blocking overlay for the same state,
+ * this is just a secondary cue so the controls don't look unresponsive while that's up.
  */
 @Composable
 private fun AdjustmentsPanel(
     adjustments: com.example.annotator.render.ImageAdjustments,
     onAdjustmentsChange: (com.example.annotator.render.ImageAdjustments) -> Unit,
+    claheComputing: Boolean,
     modifier: Modifier = Modifier,
 ) {
     Card(modifier = modifier.width(260.dp)) {
@@ -525,6 +536,58 @@ private fun AdjustmentsPanel(
                 onValueChange = { onAdjustmentsChange(adjustments.copy(gamma = it)) },
                 valueRange = 0.2f..3f,
             )
+            Text("Sharpness", style = MaterialTheme.typography.labelSmall)
+            androidx.compose.material3.Slider(
+                value = adjustments.sharpness,
+                onValueChange = { onAdjustmentsChange(adjustments.copy(sharpness = it)) },
+                valueRange = 0f..1f,
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("False color", style = MaterialTheme.typography.labelSmall, modifier = Modifier.weight(1f))
+                androidx.compose.material3.Switch(
+                    checked = adjustments.falseColorLut,
+                    onCheckedChange = { onAdjustmentsChange(adjustments.copy(falseColorLut = it)) },
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("CLAHE", style = MaterialTheme.typography.labelSmall, modifier = Modifier.weight(1f))
+                if (claheComputing) {
+                    Text(
+                        "Computing…",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.secondary,
+                        modifier = Modifier.padding(end = 8.dp),
+                    )
+                }
+                androidx.compose.material3.Switch(
+                    checked = adjustments.claheEnabled,
+                    onCheckedChange = { onAdjustmentsChange(adjustments.copy(claheEnabled = it)) },
+                )
+            }
+            if (adjustments.claheEnabled) {
+                Text("Tile grid: ${adjustments.claheTileGrid}", style = MaterialTheme.typography.labelSmall)
+                androidx.compose.material3.Slider(
+                    value = adjustments.claheTileGrid.toFloat(),
+                    onValueChange = { onAdjustmentsChange(adjustments.copy(claheTileGrid = it.toInt())) },
+                    valueRange = 2f..16f,
+                    steps = 13,
+                )
+                Text("Clip limit: %.1f".format(adjustments.claheClipLimit), style = MaterialTheme.typography.labelSmall)
+                androidx.compose.material3.Slider(
+                    value = adjustments.claheClipLimit,
+                    onValueChange = { onAdjustmentsChange(adjustments.copy(claheClipLimit = it)) },
+                    valueRange = 1f..8f,
+                )
+            }
+
             androidx.compose.material3.TextButton(
                 onClick = { onAdjustmentsChange(com.example.annotator.render.ImageAdjustments()) },
                 modifier = Modifier.align(Alignment.End),

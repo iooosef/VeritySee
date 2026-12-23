@@ -65,6 +65,11 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Crash-safety net for the CLAHE disk cache (render/ClaheCache.kt): normal navigation
+        // deletes each image's entry as you move past it, but a force-kill or crash can leave
+        // one behind. It's pure scratch under cacheDir, never the user's data, so clearing it
+        // unconditionally on every cold start is safe.
+        com.example.annotator.render.ClaheCache.clearAllDiskCache(applicationContext)
         setContent {
             MaterialTheme(colorScheme = VeritySeeColorScheme) {
                 AppRoot(onViewModelChanged = { activeViewModel = it })

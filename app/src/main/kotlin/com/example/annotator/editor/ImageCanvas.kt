@@ -4,12 +4,18 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.net.Uri
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -38,6 +44,7 @@ import com.example.annotator.core.geometry.ContourTracer
 import com.example.annotator.core.geometry.Polygon
 import com.example.annotator.core.model.ClassDef
 import com.example.annotator.core.model.Shape
+import com.example.annotator.render.ClaheCache
 import com.example.annotator.render.DownsampledImageLoader
 import com.example.annotator.render.ImageAdjustmentRenderer
 import com.example.annotator.render.ImageAdjustments
@@ -71,6 +78,11 @@ fun ImageCanvas(
     // it isn't in `dataset` and would otherwise vanish the instant the stroke ends.
     pendingShape: Shape? = null,
     adjustments: ImageAdjustments = ImageAdjustments(),
+    // Stable identity for the CLAHE cache (RAM below ~8MP, disk above -- see ClaheCache). Not
+    // derived from imageUri, which is a content:// Uri and not guaranteed stable/short enough
+    // to use as a cache/file key.
+    documentId: String? = null,
+    onClaheComputingChange: (Boolean) -> Unit = {},
     transform: ViewportTransform,
     resetSignal: Int = 0,
     onTransformChange: (ViewportTransform) -> Unit,
@@ -90,10 +102,44 @@ fun ImageCanvas(
         if (imageUri != null && decoded == null) loadFailed = true
     }
 
-    // Brightness/contrast/gamma (SPEC section 6): debounced 50ms, computed off the main thread
-    // into a cached preview bitmap. View only -- never written back to the source bitmap.
-    LaunchedEffect(bitmap, adjustments) {
-        val bmp = bitmap ?: return@LaunchedEffect
+    // CLAHE (expensive, 1s+): its own stage ahead of the fast chain below, since brightness/
+    // contrast/gamma/sharpness/false-color should apply on top of the equalized image, not the
+    // other way around. Deliberately blocking (see claheBitmap == null check at the draw site)
+    // rather than falling back to the un-equalized frame -- flashing a non-CLAHE frame while the
+    // toggle reads "on" would be more confusing than a short wait.
+    var claheBitmap by remember(imageUri) { mutableStateOf<Bitmap?>(null) }
+    val claheRamCache = remember(imageUri) { mutableMapOf<String, Bitmap>() }
+
+    // Deletes the *previous* image's disk-cached CLAHE result (if any) once we've moved past it
+    // -- the disk cache exists so toggling CLAHE off/on doesn't recompute while looking at the
+    // same image, not to survive navigating away and back.
+    DisposableEffect(documentId) {
+        val leavingDocumentId = documentId
+        onDispose {
+            if (leavingDocumentId != null) ClaheCache.deleteDiskCache(context, leavingDocumentId)
+        }
+    }
+
+    LaunchedEffect(bitmap, adjustments.claheEnabled, adjustments.claheTileGrid, adjustments.claheClipLimit, documentId) {
+        val bmp = bitmap
+        if (!adjustments.claheEnabled || bmp == null || documentId == null) {
+            claheBitmap = null
+            onClaheComputingChange(false)
+            return@LaunchedEffect
+        }
+        delay(300) // heavier than the 50ms fast-chain debounce; slider drags shouldn't recompute on every tick
+        onClaheComputingChange(true)
+        claheBitmap = withContext(Dispatchers.Default) {
+            ClaheCache.getOrCompute(context, claheRamCache, documentId, bmp, adjustments.claheTileGrid, adjustments.claheClipLimit)
+        }
+        onClaheComputingChange(false)
+    }
+
+    // Brightness/contrast/gamma/sharpness/false-color (SPEC section 6): debounced 50ms, computed
+    // off the main thread into a cached preview bitmap. View only -- never written back to the
+    // source bitmap. Runs on top of claheBitmap when CLAHE is on, so the two stages compose.
+    LaunchedEffect(bitmap, claheBitmap, adjustments) {
+        val bmp = claheBitmap ?: bitmap ?: return@LaunchedEffect
         if (adjustments.isIdentity) {
             displayBitmap = bmp
             return@LaunchedEffect
@@ -446,6 +492,21 @@ fun ImageCanvas(
                 }
                 drawPath(path = p, color = Color.Black, style = Stroke(width = 4.dp.toPx()))
                 drawPath(path = p, color = Color.Yellow, style = Stroke(width = 2.dp.toPx()))
+            }
+        }
+    }
+
+    if (adjustments.claheEnabled && claheBitmap == null) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.55f))
+                .pointerInput(Unit) { detectTapGestures {} }, // swallow touches while blocking
+            contentAlignment = Alignment.Center,
+        ) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                CircularProgressIndicator(color = Color.White)
+                Text("Applying CLAHE…", color = Color.White)
             }
         }
     }
