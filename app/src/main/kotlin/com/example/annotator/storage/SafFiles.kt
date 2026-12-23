@@ -11,6 +11,52 @@ import java.io.OutputStream
 object SafFiles {
 
     private const val DIR_MIME = DocumentsContract.Document.MIME_TYPE_DIR
+    private const val EXTERNAL_STORAGE_AUTHORITY = "com.android.externalstorage.documents"
+
+    /**
+     * Whether [treeUri]'s root document can still be queried: false once the user revokes the
+     * grant, or the folder it pointed to is deleted. Used by the Home screen to drop stale
+     * "recent folders" entries. A folder that still exists but has no `.annotator/` yet (never
+     * opened, or freshly recreated with the same name at the same path -- path based providers
+     * like local/SD storage reuse the same document id in that case) counts as reachable.
+     *
+     * Only meaningful for a provider where "the query failed" reliably means "the folder is
+     * gone" -- see [isLocalProvider]. A network backed provider can fail this query while the
+     * folder is perfectly fine (offline, provider app not running yet), so callers must gate
+     * any automatic removal on that check too, not call this alone.
+     */
+    fun treeRootExists(context: Context, treeUri: Uri): Boolean {
+        return try {
+            val docId = DocumentsContract.getTreeDocumentId(treeUri)
+            val uri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
+            context.contentResolver.query(uri, arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID), null, null, null)
+                ?.use { it.moveToFirst() } ?: false
+        } catch (e: SecurityException) {
+            false
+        } catch (e: Exception) {
+            false
+        }
+    }
+
+    /**
+     * True for local/SD-card storage, the one provider Android backs directly by the
+     * filesystem with no network involved -- a failed [treeRootExists] there means the folder
+     * really is gone, safe to auto-remove from "recent folders". Everything else (Drive,
+     * Dropbox, OneDrive, MTP, ...) can go transiently unreachable for reasons that have nothing
+     * to do with whether the folder still exists, so those entries must never be auto-pruned on
+     * a failed check -- only the user opening it and hitting "Lost access to this folder"
+     * (SPEC section 8) should ever remove one.
+     *
+     * Pure string parsing, deliberately not [Uri.getAuthority], so it stays testable on a plain
+     * JVM without needing a real or stubbed `android.net.Uri`.
+     */
+    fun isLocalProvider(uriString: String): Boolean = authorityOf(uriString) == EXTERNAL_STORAGE_AUTHORITY
+
+    internal fun authorityOf(uriString: String): String? {
+        val afterScheme = uriString.substringAfter("://", "")
+        if (afterScheme.isEmpty()) return null
+        return afterScheme.substringBefore("/").ifEmpty { null }
+    }
 
     fun findChild(context: Context, treeUri: Uri, parentDocId: String, name: String): Pair<String, String>? {
         val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentDocId)
