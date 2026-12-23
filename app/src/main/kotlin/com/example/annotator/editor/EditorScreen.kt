@@ -130,7 +130,7 @@ fun EditorScreen(
     if (exportOpen) {
         ExportScreen(
             onExport = { options, onProgress -> viewModel.exportDataset(options, onProgress) },
-            onZip = { outcome -> viewModel.zipLastExport(outcome) },
+            onZip = { outcome, includeImages -> viewModel.zipLastExport(outcome, includeImages) },
             onBack = { exportOpen = false },
         )
         return

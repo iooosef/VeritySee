@@ -47,6 +47,15 @@ data class ExportOutcome(
     val imageExportPaths: List<Pair<String, String>>,
 )
 
+/**
+ * Which stage an [EditorViewModel.exportDataset] progress callback is reporting on: [IMPORTING]
+ * covers every never-opened image getting its labels imported into canonical form -- often the
+ * slowest part on a dataset with lots of unopened images, previously surfaced as an
+ * indeterminate "Preparing export…" with no actual count -- then [WRITING] covers the chosen
+ * format's own output files.
+ */
+enum class ExportPhase { IMPORTING, WRITING }
+
 class EditorViewModel(val opener: DatasetOpener, private val scope: CoroutineScope) {
 
     var allFiles by mutableStateOf<List<IndexedDocument>>(emptyList())
@@ -433,10 +442,16 @@ class EditorViewModel(val opener: DatasetOpener, private val scope: CoroutineSco
      * writes to `.annotator/export/<formatFolder>/`. Cooperatively cancellable -- the caller
      * cancels the coroutine this runs in to abort mid-export.
      */
-    suspend fun exportDataset(options: ExportOptions, onProgress: (written: Int, total: Int, path: String) -> Unit): ExportOutcome =
+    suspend fun exportDataset(
+        options: ExportOptions,
+        onProgress: (phase: ExportPhase, written: Int, total: Int, path: String) -> Unit,
+    ): ExportOutcome =
         withContext(Dispatchers.IO) {
             flushState()
-            val allImages = opener.allAnnotations(allFiles, format)
+            val allImages = opener.allAnnotations(allFiles, format) { imported, total ->
+                coroutineContext.ensureActive()
+                withContext(Dispatchers.Main) { onProgress(ExportPhase.IMPORTING, imported, total, "") }
+            }
             val scoped = when (options.scope) {
                 ExportScope.ALL -> allImages
                 ExportScope.REVIEWED_ONLY -> allImages.filter { reviewState.images[it.path]?.reviewed == true }
@@ -455,7 +470,7 @@ class EditorViewModel(val opener: DatasetOpener, private val scope: CoroutineSco
                 coroutineContext.ensureActive()
                 opener.projectStore.writeExportFile(formatFolder, path, text)
                 written++
-                withContext(Dispatchers.Main) { onProgress(written, total, path) }
+                withContext(Dispatchers.Main) { onProgress(ExportPhase.WRITING, written, total, path) }
             }
             val destinationPath = opener.projectStore.exportDisplayPath(formatFolder)
             opener.projectStore.writeLastExport(
@@ -489,9 +504,14 @@ class EditorViewModel(val opener: DatasetOpener, private val scope: CoroutineSco
             ExportOutcome(result, destinationPath, formatFolder, imageExportPaths)
         }
 
-    /** Zips a previously finished export together with its source images (see [ProjectStore.zipExport]). */
-    suspend fun zipLastExport(outcome: ExportOutcome): String = withContext(Dispatchers.IO) {
-        opener.projectStore.zipExport(outcome.formatFolder, outcome.imageExportPaths, System.currentTimeMillis())
+    /**
+     * Zips a previously finished export, optionally together with its source images (see
+     * [ProjectStore.zipExport]). [includeImages] = false is for sending the labels somewhere
+     * that already has the original images -- much faster, since it skips copying every image
+     * through SAF.
+     */
+    suspend fun zipLastExport(outcome: ExportOutcome, includeImages: Boolean = true): String = withContext(Dispatchers.IO) {
+        opener.projectStore.zipExport(outcome.formatFolder, outcome.imageExportPaths, System.currentTimeMillis(), includeImages)
     }
 
     fun mergeClasses(fromId: Int, toId: Int, onDone: () -> Unit = {}) {

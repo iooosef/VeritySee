@@ -51,14 +51,15 @@ import com.example.annotator.core.formats.ExportScope
 import com.example.annotator.core.formats.SplitConfig
 import com.example.annotator.core.formats.coco.CocoMaskOption
 import com.example.annotator.editor.ExportOutcome
+import com.example.annotator.editor.ExportPhase
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ExportScreen(
-    onExport: suspend (ExportOptions, onProgress: (Int, Int, String) -> Unit) -> ExportOutcome,
-    onZip: suspend (ExportOutcome) -> String,
+    onExport: suspend (ExportOptions, onProgress: (ExportPhase, Int, Int, String) -> Unit) -> ExportOutcome,
+    onZip: suspend (ExportOutcome, includeImages: Boolean) -> String,
     onBack: () -> Unit,
 ) {
     var format by remember { mutableStateOf(ExportFormat.YOLO_DETECT) }
@@ -71,7 +72,7 @@ fun ExportScreen(
     var yoloTolerance by remember { mutableStateOf(1.0f) }
 
     var exportJob by remember { mutableStateOf<Job?>(null) }
-    var progress by remember { mutableStateOf<Pair<Int, Int>?>(null) }
+    var progress by remember { mutableStateOf<Triple<ExportPhase, Int, Int>?>(null) }
     var log by remember { mutableStateOf<List<String>>(emptyList()) }
     var outcome by remember { mutableStateOf<ExportOutcome?>(null) }
     var summaryDialogOpen by remember { mutableStateOf(false) }
@@ -167,7 +168,7 @@ fun ExportScreen(
             item {
                 Button(
                     onClick = {
-                        progress = 0 to 0
+                        progress = Triple(ExportPhase.IMPORTING, 0, 0)
                         log = emptyList()
                         outcome = null
                         zipResultPath = null
@@ -183,11 +184,12 @@ fun ExportScreen(
                                 cocoMaskOption = cocoMaskOption,
                                 yoloSimplifyTolerance = yoloTolerance.toDouble(),
                             )
-                            val r = onExport(options) { written, total, path ->
-                                progress = written to total
+                            val r = onExport(options) { phase, written, total, path ->
+                                progress = Triple(phase, written, total)
                                 // Keep only the most recent entries -- a large export can write
                                 // thousands of files and we don't want an unbounded log list.
-                                log = (log + "$written/$total  $path").takeLast(100)
+                                val label = if (phase == ExportPhase.IMPORTING) "Importing" else "Writing"
+                                log = (log + "$label $written/$total  $path").takeLast(100)
                             }
                             outcome = r
                             summaryDialogOpen = true
@@ -200,11 +202,12 @@ fun ExportScreen(
                     Text("Export")
                 }
             }
-            progress?.let { (written, total) ->
+            progress?.let { (phase, written, total) ->
                 item {
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text(if (total > 0) "Writing $written/$total" else "Preparing export…", modifier = Modifier.weight(1f))
+                            val phaseLabel = if (phase == ExportPhase.IMPORTING) "Importing labels" else "Writing"
+                            Text(if (total > 0) "$phaseLabel $written/$total" else "Preparing export…", modifier = Modifier.weight(1f))
                             TextButton(onClick = { exportJob?.cancel(); progress = null }) { Text("Cancel") }
                         }
                         if (total > 0) {
@@ -248,10 +251,10 @@ fun ExportScreen(
             ExportSummaryDialog(
                 outcome = o,
                 zipping = zipping,
-                onZip = {
+                onZip = { includeImages ->
                     zipping = true
                     coroutineScope.launch {
-                        zipResultPath = onZip(o)
+                        zipResultPath = onZip(o, includeImages)
                         zipping = false
                         summaryDialogOpen = false
                     }
@@ -263,7 +266,7 @@ fun ExportScreen(
 }
 
 @Composable
-private fun ExportSummaryDialog(outcome: ExportOutcome, zipping: Boolean, onZip: () -> Unit, onDismiss: () -> Unit) {
+private fun ExportSummaryDialog(outcome: ExportOutcome, zipping: Boolean, onZip: (includeImages: Boolean) -> Unit, onDismiss: () -> Unit) {
     val result = outcome.result
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -280,9 +283,13 @@ private fun ExportSummaryDialog(outcome: ExportOutcome, zipping: Boolean, onZip:
                         }
                     }
                 }
+                Text("Zip this export into a single shareable file?", modifier = Modifier.padding(top = 8.dp))
                 Text(
-                    "Zip this export together with the images into a single shareable file?",
-                    modifier = Modifier.padding(top = 8.dp),
+                    "Choose \"images+labels\" to send a complete, trainable dataset somewhere new, " +
+                        "or \"labels only\" to send just the labels to a computer that already has the " +
+                        "original images -- much faster, since it skips copying every image.",
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(top = 4.dp),
                 )
                 if (zipping) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
@@ -293,7 +300,10 @@ private fun ExportSummaryDialog(outcome: ExportOutcome, zipping: Boolean, onZip:
             }
         },
         confirmButton = {
-            TextButton(enabled = !zipping, onClick = onZip) { Text("Zip now") }
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                TextButton(enabled = !zipping, onClick = { onZip(false) }) { Text("Zip labels only") }
+                TextButton(enabled = !zipping, onClick = { onZip(true) }) { Text("Zip images+labels") }
+            }
         },
         dismissButton = {
             TextButton(enabled = !zipping, onClick = onDismiss) { Text("Not now") }

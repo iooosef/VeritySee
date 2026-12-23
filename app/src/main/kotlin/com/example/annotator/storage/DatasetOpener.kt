@@ -176,12 +176,22 @@ class DatasetOpener(private val context: Context, val treeUri: Uri) {
      * Every image's annotations, importing (and committing to canonical) any image that
      * hasn't been opened yet. Deliberately heavier than normal lazy browsing -- used only
      * for operations that need full shapes (merge), not for counts, and not during normal
-     * navigation.
+     * navigation. [onProgress] reports (imported, total) after each image -- this import pass
+     * can be the slowest part of an export on a dataset with many never-opened images, so the
+     * caller can surface it instead of just showing an indeterminate spinner.
      */
-    fun allAnnotations(allFiles: List<IndexedDocument>, format: DetectedFormat): List<DatasetImage> {
-        return images(allFiles).map { image ->
+    suspend fun allAnnotations(
+        allFiles: List<IndexedDocument>,
+        format: DetectedFormat,
+        onProgress: suspend (imported: Int, total: Int) -> Unit = { _, _ -> },
+    ): List<DatasetImage> {
+        val imgs = images(allFiles)
+        val total = imgs.size
+        return imgs.mapIndexed { index, image ->
             val existing = projectStore.readCanonical(image.relativePath)
-            existing ?: annotationsFor(image, format, allFiles).also { commitImport(it) }
+            val result = existing ?: annotationsFor(image, format, allFiles).also { commitImport(it) }
+            onProgress(index + 1, total)
+            result
         }
     }
 

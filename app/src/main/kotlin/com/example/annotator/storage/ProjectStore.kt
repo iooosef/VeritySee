@@ -105,20 +105,28 @@ class ProjectStore(private val context: Context, private val treeUri: Uri) {
     fun exportDisplayPath(formatFolder: String): String = "${rootDisplayPath()}/.annotator/export/$formatFolder"
 
     /**
-     * Zips every file written for [formatFolder] together with the given source images (export
-     * relative path to source document id -- see [com.example.annotator.editor.ExportOutcome]),
-     * into `<dataset root>/zippedExports/<dataset name>_<yyyyMMdd_HHmmss>.zip`. Images are copied
-     * in at the same relative path the export's own files reference them by (e.g.
-     * "images/train/foo.jpg"), so the zip is a complete, trainable dataset on its own.
+     * Zips every file written for [formatFolder], optionally together with the given source
+     * images (export relative path to source document id -- see
+     * [com.example.annotator.editor.ExportOutcome]), into
+     * `<dataset root>/zippedExports/<dataset name>_<yyyyMMdd_HHmmss>.zip`.
+     *
+     * [includeImages] controls which of the two zip options this is: with images, each is
+     * copied in at the same relative path the export's own files reference it by (e.g.
+     * "images/train/foo.jpg"), so the zip is a complete, trainable dataset on its own -- for
+     * sending somewhere that doesn't already have the source images. Without images, the zip is
+     * just the label files -- much faster, no per-image SAF copy, for sending to someone (or a
+     * training machine) that already has the originals and only needs the labels organized to
+     * match them.
      */
-    fun zipExport(formatFolder: String, images: List<Pair<String, String>>, timestampMillis: Long): String {
+    fun zipExport(formatFolder: String, images: List<Pair<String, String>>, timestampMillis: Long, includeImages: Boolean = true): String {
         val formatDocId = SafFiles.findChild(context, treeUri, exportDocId, formatFolder)?.first
             ?: error("Export folder '$formatFolder' not found -- run an export first")
         val exportFiles = SafFiles.listFilesRecursive(context, treeUri, formatDocId)
 
         val zippedExportsDocId = SafFiles.findOrCreateDir(context, treeUri, rootDocId, "zippedExports")
         val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date(timestampMillis))
-        val zipName = "${rootDisplayName()}_$stamp.zip"
+        val suffix = if (includeImages) "" else "_labels"
+        val zipName = "${rootDisplayName()}_$stamp$suffix.zip"
         val zipDocId = SafFiles.findOrCreateFile(context, treeUri, zippedExportsDocId, zipName, mime = "application/zip")
 
         SafFiles.openOutputStream(context, treeUri, zipDocId)?.use { out ->
@@ -128,10 +136,12 @@ class ProjectStore(private val context: Context, private val treeUri: Uri) {
                     SafFiles.openInputStream(context, treeUri, docId)?.use { it.copyTo(zip) }
                     zip.closeEntry()
                 }
-                for ((exportPath, sourceDocId) in images) {
-                    zip.putNextEntry(ZipEntry(exportPath))
-                    SafFiles.openInputStream(context, treeUri, sourceDocId)?.use { it.copyTo(zip) }
-                    zip.closeEntry()
+                if (includeImages) {
+                    for ((exportPath, sourceDocId) in images) {
+                        zip.putNextEntry(ZipEntry(exportPath))
+                        SafFiles.openInputStream(context, treeUri, sourceDocId)?.use { it.copyTo(zip) }
+                        zip.closeEntry()
+                    }
                 }
             }
         } ?: error("Could not open output stream for '$zipName'")
