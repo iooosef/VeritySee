@@ -13,6 +13,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -56,24 +57,36 @@ private sealed interface Screen {
 }
 
 class MainActivity : ComponentActivity() {
+
+    // Set from AppRoot whenever the open dataset's view model changes, so the activity can
+    // force review state to disk before it's killed -- the debounced autosave alone can't be
+    // trusted to have fired yet (SPEC section 7).
+    private var activeViewModel: EditorViewModel? = null
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
             MaterialTheme(colorScheme = VeritySeeColorScheme) {
-                AppRoot()
+                AppRoot(onViewModelChanged = { activeViewModel = it })
             }
         }
+    }
+
+    override fun onPause() {
+        super.onPause()
+        activeViewModel?.flushState()
     }
 }
 
 @Composable
-private fun AppRoot() {
+private fun AppRoot(onViewModelChanged: (EditorViewModel?) -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val recentFolders = remember { RecentFolders(context) }
 
     var screen by remember { mutableStateOf<Screen>(Screen.Home) }
     var viewModel by remember { mutableStateOf<EditorViewModel?>(null) }
+    LaunchedEffect(viewModel) { onViewModelChanged(viewModel) }
 
     fun openFolder(uri: Uri) {
         SafFolderPicker.takePersistableAccess(context, uri)

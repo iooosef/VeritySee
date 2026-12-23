@@ -69,7 +69,10 @@ object SafFiles {
      */
     fun writeTextAtomic(context: Context, treeUri: Uri, parentDocId: String, name: String, text: String) {
         val tmpName = "$name.tmp"
-        val tmpDocId = findOrCreateFile(context, treeUri, parentDocId, tmpName)
+        // mime must not match a known extension here: some providers rename the document to
+        // append the extension for the declared mime type (e.g. "foo.json.tmp" -> "foo.json.tmp.json"),
+        // which then gets picked up by tools that glob "*.json" if a crash leaves the tmp file behind.
+        val tmpDocId = findOrCreateFile(context, treeUri, parentDocId, tmpName, mime = "application/octet-stream")
         val tmpUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, tmpDocId)
         context.contentResolver.openOutputStream(tmpUri, "wt")?.use { it.write(text.toByteArray()) }
 

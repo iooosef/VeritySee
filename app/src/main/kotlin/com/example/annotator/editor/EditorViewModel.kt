@@ -207,7 +207,11 @@ class EditorViewModel(val opener: DatasetOpener, private val scope: CoroutineSco
         currentAnnotations = null
         selectedAnnotationId = null
         reviewState = reviewState.copy(lastOpened = image.relativePath)
+        // Flush immediately rather than debounce: this is the moment any pending review
+        // toggle on the image just left behind must survive a crash/kill before the
+        // 500ms debounce window would otherwise have fired.
         saveStateDebounced()
+        stateAutosave.flush()
         refreshUndoState()
         scope.launch(Dispatchers.IO) {
             try {
@@ -431,6 +435,7 @@ class EditorViewModel(val opener: DatasetOpener, private val scope: CoroutineSco
      */
     suspend fun exportDataset(options: ExportOptions, onProgress: (written: Int, total: Int, path: String) -> Unit): ExportOutcome =
         withContext(Dispatchers.IO) {
+            flushState()
             val allImages = opener.allAnnotations(allFiles, format)
             val scoped = when (options.scope) {
                 ExportScope.ALL -> allImages
