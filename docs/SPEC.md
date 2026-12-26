@@ -84,6 +84,7 @@ The user picks a dataset folder. The app never rewrites the user's original labe
 ```
 <dataset>/
   images...                    (any supported layout, see FORMATS.md)
+  .nomedia                     empty marker, keeps the dataset out of Gallery/share pickers
   .annotator/
     project.json               classes, detected source format, settings
     state.json                 review status, last opened image, timestamps
@@ -95,6 +96,7 @@ The user picks a dataset folder. The app never rewrites the user's original labe
 
 - On first open, the app detects the existing format, imports everything into `.annotator/annotations/`, and from then on those files are the source of truth.
 - An image with no canonical file falls back to the original labels (lazy import), so opening a huge dataset is fast.
+- Every open creates an empty `.nomedia` file at the dataset root if one doesn't already exist (so folders opened before this existed get one too), keeping a dataset's thousands of images out of the system Gallery and other apps' image pickers/share sheets. This is the one intentional exception to "never write outside `.annotator`/export": it's an empty marker, not a label file, and nothing the user owns is touched.
 
 `state.json`:
 

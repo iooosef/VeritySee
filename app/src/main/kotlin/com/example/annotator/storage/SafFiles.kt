@@ -95,6 +95,20 @@ object SafFiles {
         return current
     }
 
+    /**
+     * Creates an empty `.nomedia` marker in the tree root, if one doesn't already exist, so
+     * the dataset's thousands of images stop showing up in the system Gallery and other apps'
+     * image pickers/share sheets. Not a label file and not written to `.annotator/`, but the
+     * CLAUDE.md "never write outside .annotator/export" rule is about protecting the user's
+     * original annotations -- an empty marker file is harmless and the exception is intentional.
+     */
+    fun ensureNoMediaMarker(context: Context, treeUri: Uri, rootDocId: String) {
+        findChild(context, treeUri, rootDocId, ".nomedia") ?: run {
+            val parentUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, rootDocId)
+            DocumentsContract.createDocument(context.contentResolver, parentUri, "application/octet-stream", ".nomedia")
+        }
+    }
+
     fun findOrCreateFile(context: Context, treeUri: Uri, parentDocId: String, name: String, mime: String = "application/json"): String {
         findChild(context, treeUri, parentDocId, name)?.let { (id, _) -> return id }
         val parentUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, parentDocId)

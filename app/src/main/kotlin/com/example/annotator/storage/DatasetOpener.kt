@@ -41,6 +41,8 @@ class DatasetOpener(private val context: Context, val treeUri: Uri) {
 
     /** Detects the format, then persists it to project.json if this is the first open. */
     fun detectAndRecordFormat(allFiles: List<IndexedDocument>): DetectedFormat {
+        SafFiles.ensureNoMediaMarker(context, treeUri, DocumentsContract.getTreeDocumentId(treeUri))
+
         val existing = projectStore.readProject()
         if (existing != null) return DetectedFormat.valueOf(existing.detectedFormat)
 
