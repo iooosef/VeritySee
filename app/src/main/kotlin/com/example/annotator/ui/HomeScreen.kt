@@ -2,6 +2,8 @@ package com.example.annotator.ui
 
 import android.content.Intent
 import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -39,6 +41,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import com.example.annotator.diagnostics.CrashReporter
 import com.example.annotator.storage.DatasetOpener
 import com.example.annotator.storage.RecentFolders
 import com.example.annotator.storage.SafFiles
@@ -113,6 +116,14 @@ fun HomeScreen(recentFolders: RecentFolders, onOpenFolderClick: () -> Unit, onRe
 @Composable
 private fun AboutDialog(onDismiss: () -> Unit) {
     val context = LocalContext.current
+    val latestCrashLog = remember { CrashReporter.latestLogFile(context) }
+    val saveLogLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
+        if (uri != null && latestCrashLog != null) {
+            context.contentResolver.openOutputStream(uri)?.use { out ->
+                latestCrashLog.inputStream().use { it.copyTo(out) }
+            }
+        }
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("About VeritySee") },
@@ -124,6 +135,16 @@ private fun AboutDialog(onDismiss: () -> Unit) {
                         "track what's been reviewed, and export clean YOLO/COCO/SAM datasets. Your original " +
                         "label files are never modified.",
                 )
+                if (latestCrashLog != null) {
+                    Text(
+                        "Last crash log: ${latestCrashLog.name}",
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(top = 8.dp),
+                    )
+                    TextButton(onClick = { saveLogLauncher.launch(latestCrashLog.name) }) {
+                        Text("Save crash log to device")
+                    }
+                }
             }
         },
         confirmButton = {

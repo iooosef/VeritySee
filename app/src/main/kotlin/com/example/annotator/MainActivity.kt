@@ -24,6 +24,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import com.example.annotator.diagnostics.CrashReporter
 import com.example.annotator.editor.EditorScreen
 import com.example.annotator.editor.EditorViewModel
 import com.example.annotator.storage.DatasetOpener
@@ -65,6 +66,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        CrashReporter.install(this)
         // Crash-safety net for the CLAHE disk cache (render/ClaheCache.kt): normal navigation
         // deletes each image's entry as you move past it, but a force-kill or crash can leave
         // one behind. It's pure scratch under cacheDir, never the user's data, so clearing it
