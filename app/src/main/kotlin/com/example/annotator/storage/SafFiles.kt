@@ -129,11 +129,21 @@ object SafFiles {
      */
     fun writeTextAtomic(context: Context, treeUri: Uri, parentDocId: String, name: String, text: String) {
         val tmpName = "$name.tmp"
+        // Delete any leftover .tmp from a prior crash/incomplete write, best effort, then always
+        // create a fresh document rather than reusing a child found by a directory query:
+        // Samsung's storage provider has been seen returning a stale hit for a .tmp name whose
+        // backing file was already deleted/renamed by an earlier write in the same session, which
+        // then fails openOutputStream with FileNotFoundException. createDocument gives back the
+        // real Uri it just made, so everything below (write, rename) stays correct regardless.
+        findChild(context, treeUri, parentDocId, tmpName)?.let { (staleId, _) ->
+            runCatching { DocumentsContract.deleteDocument(context.contentResolver, DocumentsContract.buildDocumentUriUsingTree(treeUri, staleId)) }
+        }
+        val parentUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, parentDocId)
         // mime must not match a known extension here: some providers rename the document to
         // append the extension for the declared mime type (e.g. "foo.json.tmp" -> "foo.json.tmp.json"),
         // which then gets picked up by tools that glob "*.json" if a crash leaves the tmp file behind.
-        val tmpDocId = findOrCreateFile(context, treeUri, parentDocId, tmpName, mime = "application/octet-stream")
-        val tmpUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, tmpDocId)
+        val tmpUri = DocumentsContract.createDocument(context.contentResolver, parentUri, "application/octet-stream", tmpName)
+            ?: error("could not create file '$tmpName'")
         context.contentResolver.openOutputStream(tmpUri, "wt")?.use { it.write(text.toByteArray()) }
 
         try {
