@@ -129,21 +129,10 @@ object SafFiles {
      */
     fun writeTextAtomic(context: Context, treeUri: Uri, parentDocId: String, name: String, text: String) {
         val tmpName = "$name.tmp"
-        // Delete any leftover .tmp from a prior crash/incomplete write, best effort, then always
-        // create a fresh document rather than reusing a child found by a directory query:
-        // Samsung's storage provider has been seen returning a stale hit for a .tmp name whose
-        // backing file was already deleted/renamed by an earlier write in the same session, which
-        // then fails openOutputStream with FileNotFoundException. createDocument gives back the
-        // real Uri it just made, so everything below (write, rename) stays correct regardless.
-        findChild(context, treeUri, parentDocId, tmpName)?.let { (staleId, _) ->
-            runCatching { DocumentsContract.deleteDocument(context.contentResolver, DocumentsContract.buildDocumentUriUsingTree(treeUri, staleId)) }
-        }
-        val parentUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, parentDocId)
         // mime must not match a known extension here: some providers rename the document to
         // append the extension for the declared mime type (e.g. "foo.json.tmp" -> "foo.json.tmp.json"),
         // which then gets picked up by tools that glob "*.json" if a crash leaves the tmp file behind.
-        val tmpUri = DocumentsContract.createDocument(context.contentResolver, parentUri, "application/octet-stream", tmpName)
-            ?: error("could not create file '$tmpName'")
+        val tmpUri = resolveTmpUri(context, treeUri, parentDocId, tmpName)
         context.contentResolver.openOutputStream(tmpUri, "wt")?.use { it.write(text.toByteArray()) }
 
         try {
@@ -158,6 +147,27 @@ object SafFiles {
             }
         } catch (e: IOException) {
             writeDirect(context, treeUri, parentDocId, name, text)
+        }
+    }
+
+    /**
+     * Samsung's storage provider directory listing has been seen lagging in both directions
+     * under rapid successive writes to the same tree: a query can report a name as present when
+     * it was already deleted/renamed by an earlier write (opening that stale id then throws), or
+     * as absent when it's already physically there (creating it fresh then throws "Failed to
+     * touch", i.e. EEXIST) -- and the thrown exception type differs case to case
+     * (IllegalArgumentException, IllegalStateException), so catching a specific type isn't
+     * reliable. Try the create first since that's the common case; on any failure, fall back to
+     * querying for the document that must then already exist and reuse its id.
+     */
+    private fun resolveTmpUri(context: Context, treeUri: Uri, parentDocId: String, tmpName: String): Uri {
+        val parentUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, parentDocId)
+        return try {
+            DocumentsContract.createDocument(context.contentResolver, parentUri, "application/octet-stream", tmpName)
+                ?: error("could not create file '$tmpName'")
+        } catch (e: Exception) {
+            val (existingId, _) = findChild(context, treeUri, parentDocId, tmpName) ?: throw e
+            DocumentsContract.buildDocumentUriUsingTree(treeUri, existingId)
         }
     }
 
